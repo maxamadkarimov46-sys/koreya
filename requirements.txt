@@ -1,0 +1,594 @@
+# ============================================================
+#  main.py  –  Mobile Shop Bot  (aiogram 3.x)
+# ============================================================
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.enums import ParseMode
+from aiogram.client.default import DefaultBotProperties
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import (
+    Message, CallbackQuery,
+    ReplyKeyboardRemove,
+)
+
+from config import BOT_TOKEN, ADMIN_ID
+import database as db
+import buttons as btn
+from buttons import t
+
+logging.basicConfig(level=logging.INFO)
+
+bot = Bot(
+    token=BOT_TOKEN,
+    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+)
+dp  = Dispatcher(storage=MemoryStorage())
+router = Router()
+dp.include_router(router)
+
+
+# ─────────────────────────────────────────────
+#  FSM holatlari
+# ─────────────────────────────────────────────
+class SearchState(StatesGroup):
+    waiting_query = State()
+
+class AddProductState(StatesGroup):
+    choose_category = State()
+    waiting_name    = State()
+    waiting_photo   = State()
+
+class PromoState(StatesGroup):
+    waiting_content = State()
+
+class AdState(StatesGroup):
+    waiting_content = State()
+    confirming      = State()
+
+
+# ─────────────────────────────────────────────
+#  Yordamchi funksiyalar
+# ─────────────────────────────────────────────
+def lang(user_id: int) -> str:
+    return db.get_language(user_id)
+
+
+def is_admin(user_id: int) -> bool:
+    return user_id == ADMIN_ID
+
+
+async def send_product(message: Message, product, user_lang: str):
+    """Mahsulot kartochkasini yuboradi."""
+    caption = f"<b>{product['name']}</b>\n\n{product['description'] or ''}"
+    kb = btn.product_inline(product["id"], user_lang)
+    if product["photo_id"]:
+        await message.answer_photo(
+            photo=product["photo_id"],
+            caption=caption,
+            reply_markup=kb,
+        )
+    else:
+        await message.answer(caption, reply_markup=kb)
+
+
+# ─────────────────────────────────────────────
+#  /start
+# ─────────────────────────────────────────────
+@router.message(CommandStart())
+async def cmd_start(message: Message, state: FSMContext):
+    await state.clear()
+    user = message.from_user
+    db.upsert_user(user.id, user.username, user.full_name)
+    user_lang = lang(user.id)
+
+    if is_admin(user.id):
+        await message.answer(
+            t(user_lang, "admin_welcome"),
+            reply_markup=btn.admin_main_menu(user_lang),
+        )
+    else:
+        await message.answer(
+            t(user_lang, "welcome"),
+            reply_markup=btn.user_main_menu(user_lang),
+        )
+
+
+# ─────────────────────────────────────────────
+#  /language
+# ─────────────────────────────────────────────
+@router.message(Command("language"))
+async def cmd_language(message: Message):
+    await message.answer(
+        t(lang(message.from_user.id), "lang_choose"),
+        reply_markup=btn.language_inline(),
+    )
+
+@router.callback_query(F.data.startswith("lang_"))
+async def cb_language(call: CallbackQuery):
+    chosen = call.data.split("_")[1]           # uz | ru | kk
+    db.set_language(call.from_user.id, chosen)
+    user_lang = chosen
+
+    await call.message.edit_text(t(user_lang, "lang_set"))
+
+    if is_admin(call.from_user.id):
+        await call.message.answer(
+            t(user_lang, "admin_welcome"),
+            reply_markup=btn.admin_main_menu(user_lang),
+        )
+    else:
+        await call.message.answer(
+            t(user_lang, "welcome"),
+            reply_markup=btn.user_main_menu(user_lang),
+        )
+
+
+# ─────────────────────────────────────────────
+#  /help
+# ─────────────────────────────────────────────
+@router.message(Command("help"))
+async def cmd_help(message: Message):
+    user_lang = lang(message.from_user.id)
+    await message.answer(
+        t(user_lang, "help_text"),
+        reply_markup=btn.help_inline(),
+    )
+
+
+# ─────────────────────────────────────────────
+#  /mobile  (qidiruv buyrug'i)
+# ─────────────────────────────────────────────
+@router.message(Command("mobile"))
+async def cmd_mobile(message: Message, state: FSMContext):
+    user_lang = lang(message.from_user.id)
+    await message.answer(t(user_lang, "enter_search"))
+    await state.set_state(SearchState.waiting_query)
+
+
+# ═══════════════════════════════════════════════
+#  FOYDALANUVCHI – Reply Keyboard handlerlari
+# ═══════════════════════════════════════════════
+
+# ─── Qidirish ───────────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["search"],
+    btn.TEXTS["ru"]["search"],
+    btn.TEXTS["kk"]["search"],
+]))
+async def menu_search(message: Message, state: FSMContext):
+    user_lang = lang(message.from_user.id)
+    await message.answer(t(user_lang, "enter_search"), reply_markup=ReplyKeyboardRemove())
+    await state.set_state(SearchState.waiting_query)
+
+
+@router.message(SearchState.waiting_query)
+async def process_search(message: Message, state: FSMContext):
+    await state.clear()
+    user_lang = lang(message.from_user.id)
+    results = db.search_products(message.text.strip())
+
+    if not results:
+        await message.answer(
+            t(user_lang, "not_found"),
+            reply_markup=btn.user_main_menu(user_lang),
+        )
+        return
+
+    await message.answer(
+        f"🔍 <b>{len(results)}</b> ta natija topildi:",
+        reply_markup=btn.user_main_menu(user_lang),
+    )
+    for p in results:
+        await send_product(message, p, user_lang)
+
+
+# ─── Telefonlar ─────────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["phones"],
+    btn.TEXTS["ru"]["phones"],
+    btn.TEXTS["kk"]["phones"],
+]))
+async def menu_phones(message: Message):
+    user_lang = lang(message.from_user.id)
+    products = db.get_products_by_category("phone")
+    if not products:
+        await message.answer(t(user_lang, "no_products"))
+        return
+    for p in products:
+        await send_product(message, p, user_lang)
+
+
+# ─── Ipadlar ────────────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["ipads"],
+    btn.TEXTS["ru"]["ipads"],
+    btn.TEXTS["kk"]["ipads"],
+]))
+async def menu_ipads(message: Message):
+    user_lang = lang(message.from_user.id)
+    products = db.get_products_by_category("ipad")
+    if not products:
+        await message.answer(t(user_lang, "no_products"))
+        return
+    for p in products:
+        await send_product(message, p, user_lang)
+
+
+# ─── Aksessuarlar ───────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["accessories"],
+    btn.TEXTS["ru"]["accessories"],
+    btn.TEXTS["kk"]["accessories"],
+]))
+async def menu_accessories(message: Message):
+    user_lang = lang(message.from_user.id)
+    products = db.get_products_by_category("accessory")
+    if not products:
+        await message.answer(t(user_lang, "no_products"))
+        return
+    for p in products:
+        await send_product(message, p, user_lang)
+
+
+# ─── Savatcha ───────────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["cart"],
+    btn.TEXTS["ru"]["cart"],
+    btn.TEXTS["kk"]["cart"],
+]))
+async def menu_cart(message: Message):
+    user_lang = lang(message.from_user.id)
+    items = db.get_cart(message.from_user.id)
+    if not items:
+        await message.answer(t(user_lang, "cart_empty"))
+        return
+
+    await message.answer(f"🛒 <b>Savatcha ({len(items)} ta):</b>")
+    for item in items:
+        caption = f"<b>{item['name']}</b>\n{item['description'] or ''}"
+        kb = btn.cart_item_inline(item["cart_id"], item["id"], user_lang)
+        if item["photo_id"]:
+            await message.answer_photo(photo=item["photo_id"], caption=caption, reply_markup=kb)
+        else:
+            await message.answer(caption, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("remove_cart_"))
+async def cb_remove_cart(call: CallbackQuery):
+    cart_id = int(call.data.split("_")[2])
+    db.remove_from_cart(cart_id)
+    await call.message.delete()
+    await call.answer("🗑 O'chirildi")
+
+
+# ─── Buyurtmalarim ──────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["orders"],
+    btn.TEXTS["ru"]["orders"],
+    btn.TEXTS["kk"]["orders"],
+]))
+async def menu_orders(message: Message):
+    user_lang = lang(message.from_user.id)
+    orders = db.get_orders(message.from_user.id)
+    if not orders:
+        await message.answer(t(user_lang, "orders_empty"))
+        return
+
+    await message.answer(f"📦 <b>Buyurtmalarim ({len(orders)} ta):</b>")
+    for o in orders:
+        caption = (
+            f"<b>{o['name']}</b>\n"
+            f"{o['description'] or ''}\n"
+            f"📅 {o['ordered_at'][:10]}"
+        )
+        kb = btn.order_item_inline(o["order_id"], user_lang)
+        if o["photo_id"]:
+            await message.answer_photo(photo=o["photo_id"], caption=caption, reply_markup=kb)
+        else:
+            await message.answer(caption, reply_markup=kb)
+
+
+# ─── Admin tugmasi (foydalanuvchi uchun) ────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["admin"],
+    btn.TEXTS["ru"]["admin"],
+    btn.TEXTS["kk"]["admin"],
+]))
+async def menu_admin_link(message: Message):
+    user_lang = lang(message.from_user.id)
+    await message.answer(
+        t(user_lang, "help_text"),
+        reply_markup=btn.help_inline(),
+    )
+
+
+# ═══════════════════════════════════════════════
+#  INLINE – Buyurtma berish / Savatchaga
+# ═══════════════════════════════════════════════
+@router.callback_query(F.data.startswith("order_"))
+async def cb_order(call: CallbackQuery):
+    product_id = int(call.data.split("_")[1])
+    user_lang  = lang(call.from_user.id)
+    product    = db.get_product_by_id(product_id)
+
+    if not product:
+        await call.answer("Mahsulot topilmadi", show_alert=True)
+        return
+
+    # Adminni xabardor qil
+    user = call.from_user
+    order_text = (
+        f"🆕 <b>Yangi buyurtma!</b>\n\n"
+        f"👤 Foydalanuvchi: {user.full_name} "
+        f"(@{user.username or 'username yoq'}, ID: <code>{user.id}</code>)\n"
+        f"📦 Mahsulot: <b>{product['name']}</b>\n"
+        f"🗂 Kategoriya: {product['category']}"
+    )
+    await bot.send_message(ADMIN_ID, order_text)
+
+    # Buyurtmani bazaga yoz
+    db.add_order(call.from_user.id, product_id)
+    await call.answer(t(user_lang, "order_done"), show_alert=True)
+
+
+@router.callback_query(F.data.startswith("cart_"))
+async def cb_add_cart(call: CallbackQuery):
+    product_id = int(call.data.split("_")[1])
+    user_lang  = lang(call.from_user.id)
+    db.add_to_cart(call.from_user.id, product_id)
+    await call.answer(t(user_lang, "added_cart"), show_alert=True)
+
+
+@router.callback_query(F.data.startswith("cancel_order_"))
+async def cb_cancel_order(call: CallbackQuery):
+    order_id  = int(call.data.split("_")[2])
+    user_lang = lang(call.from_user.id)
+    db.cancel_order(order_id)
+    await call.message.delete()
+    await call.answer(t(user_lang, "order_cancelled"), show_alert=True)
+
+
+# ═══════════════════════════════════════════════
+#  ADMIN – Panel handlerlari
+# ═══════════════════════════════════════════════
+def admin_only(func):
+    """Admin dekorator."""
+    async def wrapper(message: Message, *args, **kwargs):
+        if not is_admin(message.from_user.id):
+            return
+        return await func(message, *args, **kwargs)
+    wrapper.__name__ = func.__name__
+    return wrapper
+
+
+# ─── Statistika ─────────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["stats"],
+    btn.TEXTS["ru"]["stats"],
+    btn.TEXTS["kk"]["stats"],
+]))
+async def menu_stats(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    s = db.get_stats()
+    text = (
+        f"📊 <b>Statistika</b>\n\n"
+        f"👥 Jami obunachilar: <b>{s['total_users']}</b>\n"
+        f"🆕 Bu oy qo'shilgan: <b>{s['new_this_month']}</b>\n"
+        f"🟢 Bu oy aktiv: <b>{s['active_this_month']}</b>\n"
+        f"📦 Jami buyurtmalar: <b>{s['total_orders']}</b>\n"
+        f"📅 Bu oy buyurtmalar: <b>{s['orders_this_month']}</b>"
+    )
+    await message.answer(text)
+
+
+# ─── Gadjet qo'shish ────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["add_gadget"],
+    btn.TEXTS["ru"]["add_gadget"],
+    btn.TEXTS["kk"]["add_gadget"],
+]))
+async def menu_add_gadget(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    user_lang = lang(message.from_user.id)
+    await message.answer("Kategoriyani tanlang:", reply_markup=btn.category_inline(user_lang))
+    await state.set_state(AddProductState.choose_category)
+
+
+@router.callback_query(F.data.in_(["cat_phone", "cat_ipad", "cat_acc"]))
+async def cb_choose_category(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return
+    cat_map = {"cat_phone": "phone", "cat_ipad": "ipad", "cat_acc": "accessory"}
+    chosen = cat_map[call.data]
+    await state.update_data(category=chosen)
+    user_lang = lang(call.from_user.id)
+    await call.message.edit_text(t(user_lang, "enter_name"))
+    await state.set_state(AddProductState.waiting_name)
+
+
+@router.message(AddProductState.waiting_name)
+async def process_product_name(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.update_data(name=message.text.strip())
+    user_lang = lang(message.from_user.id)
+    await message.answer(t(user_lang, "enter_photo_desc"))
+    await state.set_state(AddProductState.waiting_photo)
+
+
+@router.message(AddProductState.waiting_photo)
+async def process_product_photo(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    data      = await state.get_data()
+    user_lang = lang(message.from_user.id)
+
+    photo_id    = None
+    description = ""
+
+    if message.photo:
+        photo_id    = message.photo[-1].file_id
+        description = message.caption or ""
+    elif message.text:
+        description = message.text
+
+    db.add_product(
+        name=data.get("name", ""),
+        description=description,
+        photo_id=photo_id,
+        category=data.get("category", "phone"),
+    )
+    await state.clear()
+    await message.answer(
+        t(user_lang, "product_added"),
+        reply_markup=btn.admin_main_menu(user_lang),
+    )
+
+
+# ─── Aksiya ─────────────────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["promo"],
+    btn.TEXTS["ru"]["promo"],
+    btn.TEXTS["kk"]["promo"],
+]))
+async def menu_promo(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    user_lang = lang(message.from_user.id)
+    await message.answer(t(user_lang, "enter_promo"), reply_markup=ReplyKeyboardRemove())
+    await state.set_state(PromoState.waiting_content)
+
+
+@router.message(PromoState.waiting_content)
+async def process_promo(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    user_lang = lang(message.from_user.id)
+
+    photo_id    = None
+    description = ""
+
+    if message.photo:
+        photo_id    = message.photo[-1].file_id
+        description = (message.caption or "") + "\n\n🎁 <b>AKSIYA!</b>"
+    elif message.text:
+        description = message.text + "\n\n🎁 <b>AKSIYA!</b>"
+
+    db.add_product(
+        name="🎁 Aksiya",
+        description=description,
+        photo_id=photo_id,
+        category="phone",
+        is_promo=1,
+    )
+    await state.clear()
+    await message.answer(
+        t(user_lang, "promo_added"),
+        reply_markup=btn.admin_main_menu(user_lang),
+    )
+
+
+# ─── Reklama yuborish ───────────────────────
+@router.message(F.text.in_([
+    btn.TEXTS["uz"]["ad_send"],
+    btn.TEXTS["ru"]["ad_send"],
+    btn.TEXTS["kk"]["ad_send"],
+]))
+async def menu_ad(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    user_lang = lang(message.from_user.id)
+    await message.answer(t(user_lang, "ad_prompt"), reply_markup=ReplyKeyboardRemove())
+    await state.set_state(AdState.waiting_content)
+
+
+@router.message(AdState.waiting_content)
+async def process_ad_content(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    user_lang = lang(message.from_user.id)
+
+    # Saqlash uchun ma'lumotlarni FSM ga yozamiz
+    if message.photo:
+        await state.update_data(
+            ad_type="photo",
+            photo_id=message.photo[-1].file_id,
+            caption=message.caption or "",
+        )
+    elif message.text:
+        await state.update_data(ad_type="text", text=message.text)
+    elif message.video:
+        await state.update_data(
+            ad_type="video",
+            video_id=message.video.file_id,
+            caption=message.caption or "",
+        )
+
+    await message.answer(
+        t(user_lang, "ad_confirm"),
+        reply_markup=btn.confirm_ad_inline(user_lang),
+    )
+    await state.set_state(AdState.confirming)
+
+
+@router.callback_query(F.data == "ad_confirm")
+async def cb_ad_confirm(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return
+    data      = await state.get_data()
+    user_lang = lang(call.from_user.id)
+    users     = db.get_all_user_ids()
+
+    sent = 0
+    for uid in users:
+        try:
+            if data.get("ad_type") == "photo":
+                await bot.send_photo(uid, data["photo_id"], caption=data.get("caption"))
+            elif data.get("ad_type") == "video":
+                await bot.send_video(uid, data["video_id"], caption=data.get("caption"))
+            else:
+                await bot.send_message(uid, data.get("text", ""))
+            sent += 1
+        except Exception:
+            pass
+
+    await state.clear()
+    await call.message.edit_text(
+        f"{t(user_lang, 'ad_sent')} ({sent}/{len(users)} ta)"
+    )
+    await call.message.answer(
+        t(user_lang, "admin_welcome"),
+        reply_markup=btn.admin_main_menu(user_lang),
+    )
+
+
+@router.callback_query(F.data == "ad_cancel")
+async def cb_ad_cancel(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    user_lang = lang(call.from_user.id)
+    await call.message.edit_text("❌ Reklama bekor qilindi.")
+    await call.message.answer(
+        t(user_lang, "admin_welcome"),
+        reply_markup=btn.admin_main_menu(user_lang),
+    )
+
+
+# ─────────────────────────────────────────────
+#  Botni ishga tushirish
+# ─────────────────────────────────────────────
+async def main():
+    db.init_db()
+    logging.info("✅ Bot ishga tushdi!")
+    await dp.start_polling(bot, skip_updates=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

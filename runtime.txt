@@ -1,0 +1,152 @@
+# 📱 Mobile Shop Bot
+
+Aiogram 3 asosida yozilgan Telegram do'kon boti. Railway'da joylashtirishga tayyor.
+
+---
+
+## ⚠️ MUHIM — Avval shuni qiling
+
+Sizning eski `config.py` faylingizda bot token ochiq matnda yozilgan edi va bu
+xavfsiz emas (fayl birov qo'liga tushsa, botingizni to'liq boshqarib olishi
+mumkin). Shu sababli:
+
+1. **@BotFather**'ga o'ting → `/mybots` → botingizni tanlang → **API Token** →
+   **Revoke current token** (eski tokenni bekor qiling) → yangi token oling.
+2. Yangi tokenni endi kodga yozmaysiz — Railway'da Environment Variable
+   sifatida kiritasiz (pastda ko'rsatilgan).
+
+---
+
+## 📁 Fayl tuzilmasi
+
+```
+mobile_shop_bot/
+├── main.py          ← Asosiy bot kodi (barcha handlerlar)
+├── buttons.py       ← Barcha tugmalar (Reply + Inline keyboard)
+├── database.py      ← SQLite ma'lumotlar bazasi
+├── config.py        ← Environment Variables'dan token/ID o'qiydi
+├── requirements.txt ← Kerakli kutubxonalar
+├── Procfile         ← Railway uchun ishga tushirish buyrug'i
+├── runtime.txt       ← Python versiyasi
+├── .gitignore        ← Git'ga yuklanmaydigan fayllar
+├── .env.example      ← Namuna environment o'zgaruvchilari
+└── README.md         ← Yo'riqnoma
+```
+
+---
+
+## 🚂 Railway'ga joylashtirish (qadam-baqadam)
+
+### 1. Kodni GitHub'ga yuklang
+Bu papkani (yoki uning tarkibini) yangi GitHub repository'ga yuklang.
+`.env`, `*.db`, `__pycache__` fayllarini yuklamang — `.gitignore` buni
+avtomatik oldini oladi.
+
+### 2. Railway'da yangi loyiha yarating
+- [railway.app](https://railway.app) ga kiring → **New Project** →
+  **Deploy from GitHub repo** → repositoringizni tanlang.
+
+### 3. Environment Variables qo'shing
+Railway loyihangizda **Variables** bo'limiga o'ting va quyidagilarni kiriting:
+
+| Nomi             | Qiymati                                          |
+|------------------|---------------------------------------------------|
+| `BOT_TOKEN`      | @BotFather'dan olingan **yangi** token             |
+| `ADMIN_ID`       | Sizning Telegram ID (raqam, masalan `1911076381`) |
+| `ADMIN_USERNAME` | Telegram username'ingiz, `@` belgisisiz            |
+| `DB_NAME`        | `mobile_shop.db` (yoki quyidagi Volume bo'limiga qarang) |
+
+ID'ingizni bilish uchun **@userinfobot**'ga `/start` yuboring.
+
+### 4. Ma'lumotlar bazasini saqlab qolish (muhim!)
+Railway'ning fayl tizimi **doimiy emas** — har deploy'da/qayta ishga
+tushishda SQLite fayli o'chib ketishi mumkin. Buning oldini olish uchun:
+
+- Railway loyihangizda **+ New → Volume** qo'shing.
+- Volume'ni masalan `/data` yo'liga ulang (mount path).
+- `DB_NAME` environment variable'ini `/data/mobile_shop.db` qilib
+  o'zgartiring.
+
+Shunda baza qayta deploy qilinganda ham saqlanib qoladi.
+
+### 5. Deploy qiling
+Railway avtomatik ravishda `requirements.txt`'ni o'rnatadi va
+`Procfile`'dagi `python main.py` buyrug'i bilan botni ishga tushiradi.
+Loglarda `✅ Bot ishga tushdi!` yozuvini ko'rsangiz — bot ishlayapti.
+
+### 6. Botni tekshiring
+Telegram'da botingizga `/start` yuboring.
+
+---
+
+## 💻 Lokal ishga tushirish (test uchun)
+
+```bash
+pip install -r requirements.txt
+export BOT_TOKEN="sizning_tokeningiz"
+export ADMIN_ID="1911076381"
+export ADMIN_USERNAME="ergashevvv_14"
+python main.py
+```
+
+Windows PowerShell'da:
+```powershell
+$env:BOT_TOKEN="sizning_tokeningiz"
+$env:ADMIN_ID="1911076381"
+$env:ADMIN_USERNAME="ergashevvv_14"
+python main.py
+```
+
+---
+
+## 🤖 Komandalar
+
+| Komanda       | Vazifasi                              |
+|---------------|---------------------------------------|
+| `/start`      | Botni ishga tushirish                 |
+| `/mobile`     | Mahsulot qidirish                     |
+| `/language`   | Til tanlash (UZ / RU / KK)           |
+| `/help`       | Admin bilan bog'lanish                |
+
+---
+
+## 👤 Foydalanuvchi panel
+
+| Tugma           | Vazifasi                              |
+|-----------------|---------------------------------------|
+| 🔍 Qidirish     | Mahsulot nomi bo'yicha qidiruv       |
+| 📱 Telefonlar   | Barcha telefonlarni ko'rish          |
+| 🖥 Ipadlar      | Barcha iPad larni ko'rish            |
+| 🎧 Aksessuarlar | Barcha aksessuarlarni ko'rish        |
+| 🛒 Savatcha     | Savatcga saqlangan mahsulotlar       |
+| 📦 Buyurtmalarim| Berilgan buyurtmalar ro'yxati        |
+| 👨‍💼 Admin       | Admin bilan bog'lanish               |
+
+---
+
+## 👑 Admin panel
+
+| Tugma              | Vazifasi                            |
+|--------------------|-------------------------------------|
+| 📢 Reklama yuborish| Barcha foydalanuvchilarga reklama   |
+| 📊 Statistika      | Bot statistikasi                    |
+| ➕ Gadjet qo'shish | Yangi mahsulot qo'shish             |
+| 🎁 Aksiya          | Aksiya mahsulot qo'shish            |
+
+---
+
+## 🌐 Tillar
+
+Bot 3 tilda ishlaydi:
+- 🇺🇿 O'zbek
+- 🇷🇺 Русский
+- 🇰🇿 Қазақша
+
+---
+
+## 📋 Eslatma
+
+- Tokenni hech qachon kodga yozib GitHub'ga yuklamang — faqat Railway
+  Variables orqali bering.
+- Agar token birov qo'liga tushib qolgan bo'lsa, darhol @BotFather orqali
+  revoke qilib, yangisini oling.
